@@ -14,54 +14,98 @@ import (
 
 const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+// ANSI color codes
+const (
+	reset   = "\033[0m"
+	bold    = "\033[1m"
+	dim     = "\033[2m"
+	red     = "\033[31m"
+	green   = "\033[32m"
+	yellow  = "\033[33m"
+	blue    = "\033[34m"
+	magenta = "\033[35m"
+	cyan    = "\033[36m"
+	white   = "\033[37m"
+)
+
+func printBanner() {
+	fmt.Println()
+	fmt.Printf("%s%s  LinkedIn Video Downloader%s\n", bold, cyan, reset)
+	fmt.Printf("%s  =========================%s\n", dim, reset)
+	fmt.Println()
+}
+
+func printStep(step int, total int, msg string) {
+	fmt.Printf("  %s[%d/%d]%s %s\n", blue, step, total, reset, msg)
+}
+
+func printSuccess(msg string) {
+	fmt.Printf("\n  %s%s  %s%s\n\n", green, bold, msg, reset)
+}
+
+func printError(msg string) {
+	fmt.Fprintf(os.Stderr, "\n  %s%s  Error: %s%s\n\n", red, bold, msg, reset)
+}
+
+func printInfo(msg string) {
+	fmt.Fprintf(os.Stderr, "  %s%s%s\n", dim, msg, reset)
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Uso: linkedin-video-dl <URL-del-post>\n")
-		fmt.Fprintf(os.Stderr, "Ejemplo: linkedin-video-dl \"https://www.linkedin.com/posts/midudev_...\"\n")
+		printBanner()
+		fmt.Fprintf(os.Stderr, "  %sUsage:%s linkedin-video-dl %s<post-url>%s\n", bold, reset, yellow, reset)
+		fmt.Fprintf(os.Stderr, "  %sExample:%s linkedin-video-dl %s\"https://www.linkedin.com/posts/user_slug-activity-123\"%s\n\n", bold, reset, dim, reset)
 		os.Exit(1)
 	}
 
 	postURL := os.Args[1]
 
+	printBanner()
+
 	if !strings.Contains(postURL, "linkedin.com") {
-		fmt.Fprintf(os.Stderr, "Error: La URL no parece ser de LinkedIn\n")
+		printError("The URL does not appear to be from LinkedIn")
 		os.Exit(1)
 	}
 
-	fmt.Println("Obteniendo página del post...")
+	// Step 1: Fetch page
+	printStep(1, 3, "Fetching post page...")
 
 	html, err := fetchPage(postURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error al obtener la página: %v\n", err)
+		printError(fmt.Sprintf("Failed to fetch page: %v", err))
 		os.Exit(1)
 	}
 
-	fmt.Println("Buscando URLs de video...")
+	// Step 2: Extract video URLs
+	printStep(2, 3, "Searching for video URLs...")
 
 	videoURLs := extractVideoURLs(html)
 	if len(videoURLs) == 0 {
-		fmt.Fprintf(os.Stderr, "No se encontraron videos en este post.\n")
-		fmt.Fprintf(os.Stderr, "Posibles razones:\n")
-		fmt.Fprintf(os.Stderr, "  - El post no contiene video\n")
-		fmt.Fprintf(os.Stderr, "  - El post es privado o requiere autenticación\n")
-		fmt.Fprintf(os.Stderr, "  - LinkedIn bloqueó la petición\n")
+		printError("No videos found in this post")
+		fmt.Fprintf(os.Stderr, "  %sPossible reasons:%s\n", yellow, reset)
+		fmt.Fprintf(os.Stderr, "  %s- The post does not contain a video%s\n", dim, reset)
+		fmt.Fprintf(os.Stderr, "  %s- The post is private or requires authentication%s\n", dim, reset)
+		fmt.Fprintf(os.Stderr, "  %s- LinkedIn blocked the request%s\n\n", dim, reset)
 		os.Exit(1)
 	}
 
-	// Pick the best quality (longest URL usually has highest quality params)
 	videoURL := pickBestVideo(videoURLs)
-	fmt.Printf("Video encontrado: %s...\n", videoURL[:min(80, len(videoURL))])
+	truncated := videoURL[:min(60, len(videoURL))]
+	printInfo(fmt.Sprintf("Found: %s...", truncated))
 
+	// Step 3: Download
 	filename := buildFilename(postURL)
-	fmt.Printf("Descargando a: %s\n", filename)
+	printStep(3, 3, fmt.Sprintf("Downloading to %s%s%s", yellow, filename, reset))
+	fmt.Println()
 
 	err = downloadFile(videoURL, filename)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error al descargar: %v\n", err)
+		printError(fmt.Sprintf("Download failed: %v", err))
 		os.Exit(1)
 	}
 
-	fmt.Printf("\nDescarga completada: %s\n", filename)
+	printSuccess(fmt.Sprintf("Done! Saved as %s", filename))
 }
 
 func fetchPage(pageURL string) (string, error) {
@@ -253,17 +297,19 @@ func (pw *progressWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	pw.downloaded += int64(n)
 
-	if time.Since(pw.lastPrint) > 200*time.Millisecond || pw.downloaded == pw.total {
+	if time.Since(pw.lastPrint) > 100*time.Millisecond || pw.downloaded == pw.total {
 		pw.lastPrint = time.Now()
 		if pw.total > 0 {
 			pct := float64(pw.downloaded) / float64(pw.total) * 100
-			bar := buildProgressBar(pct, 40)
-			fmt.Fprintf(os.Stderr, "\r  %s %.1f%% (%s / %s)",
-				bar, pct,
-				formatBytes(pw.downloaded),
-				formatBytes(pw.total))
+			bar := buildProgressBar(pct, 30)
+			fmt.Fprintf(os.Stderr, "\r  %s%s%s %s%.1f%%%s  %s%s / %s%s",
+				green, bar, reset,
+				bold, pct, reset,
+				dim, formatBytes(pw.downloaded),
+				formatBytes(pw.total), reset)
 		} else {
-			fmt.Fprintf(os.Stderr, "\r  Descargado: %s", formatBytes(pw.downloaded))
+			fmt.Fprintf(os.Stderr, "\r  %sDownloaded: %s%s",
+				dim, formatBytes(pw.downloaded), reset)
 		}
 	}
 
@@ -275,7 +321,8 @@ func buildProgressBar(pct float64, width int) string {
 	if filled > width {
 		filled = width
 	}
-	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", width-filled) + "]"
+	empty := width - filled
+	return "[" + strings.Repeat("=", filled) + ">" + strings.Repeat(" ", max(0, empty-1)) + "]"
 }
 
 func formatBytes(b int64) string {
@@ -294,7 +341,7 @@ func formatBytes(b int64) string {
 func downloadFile(videoURL, filename string) error {
 	// Check if file already exists
 	if _, err := os.Stat(filename); err == nil {
-		return fmt.Errorf("el archivo %s ya existe", filename)
+		return fmt.Errorf("file %s already exists", filename)
 	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
@@ -313,13 +360,13 @@ func downloadFile(videoURL, filename string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d al descargar video", resp.StatusCode)
+		return fmt.Errorf("HTTP %d while downloading video", resp.StatusCode)
 	}
 
 	// Verify it looks like a video
 	ct := resp.Header.Get("Content-Type")
 	if ct != "" && !strings.Contains(ct, "video") && !strings.Contains(ct, "octet-stream") && !strings.Contains(ct, "mp4") {
-		return fmt.Errorf("respuesta no parece ser un video (Content-Type: %s)", ct)
+		return fmt.Errorf("response does not appear to be a video (Content-Type: %s)", ct)
 	}
 
 	tmpFile := filename + ".tmp"
